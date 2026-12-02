@@ -26,7 +26,7 @@ except ImportError:  # pragma: no cover
 from .alerts import Alerts
 from .announcements import classify_gav, format_announcement, format_gav, gav_note, is_announcement, is_special
 from .formatter import CAPTION_LIMIT, TEXT_LIMIT, format_caption, format_regional_caption, hard_trim
-from .parser import Schedule, is_regional, parse_post, parse_regional, unrecognized_lines
+from .parser import Schedule, has_queue_lines, is_regional, parse_post, parse_regional, unrecognized_lines
 from .render import render_schedule
 from .scraper import Post, fetch_posts
 from .stats import MonthStats, month_stats
@@ -633,6 +633,12 @@ class Watcher:
             await _alert(
                 f"parse:{post.post_id}",
                 f"⚠️ Не розпізнав рядки графіка (можливо, новий формат):\n<code>{shown}</code>\n{post.url}",
+                ttl=86400,
+            )
+        if schedule is None and has_queue_lines(post.text):  # черги з годинами є, а графіка не вийшло
+            await _alert(
+                f"unparsed:{post.post_id}",
+                f"⚠️ У пості є черги з годинами, але я не розпізнав його як графік і не публікую:\n{post.url}",
                 ttl=86400,
             )
         if schedule is None and post.has_photo and _looks_like_schedule(post.text):

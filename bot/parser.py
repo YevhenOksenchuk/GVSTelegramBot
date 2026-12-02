@@ -16,7 +16,8 @@ MONTHS_BY_NUM = {v: k for k, v in MONTHS.items()}
 log = logging.getLogger(__name__)
 
 QUEUES = [f"{q}.{s}" for q in range(1, 7) for s in (1, 2)]
-MIN_QUEUES = 6
+MIN_QUEUES = 6        # пост без звичного заголовка вважаємо графіком лише з 6+ підчергами
+MIN_HEADED_QUEUES = 1  # із заголовком — досить однієї: в оновленнях називають лише черги, яким ще вимикатимуть
 
 # Інтервал у хвилинах від початку доби: (start, end), end може бути 1440.
 Interval = Tuple[int, int]
@@ -29,6 +30,8 @@ _QUEUE_LINE = re.compile(
 _RANGE = re.compile(r"(\d{1,2})[:.](\d{2})\s*[-–—]\s*(\d{1,2})[:.](\d{2})")
 _DATE = re.compile(r"(\d{1,2})\s+(" + "|".join(MONTHS) + r")", re.I)
 _NO_POWER_WORDS = ("відключен", "відсутності електропостачання", "гпв")
+# Заголовок, яким обленерго починає перелік черг у графіках та оновленнях
+_SCHEDULE_HEADER = re.compile(r"години\s+відсутності\s+електропостачання|оновлен\w*\s+графік", re.I)
 
 
 @dataclass
@@ -168,6 +171,11 @@ def is_regional(text: str) -> bool:
     return bool(_REGIONAL.search(text))
 
 
+def has_queue_lines(text: str) -> bool:
+    """Чи є в тексті хоч один рядок підчерги з годинами."""
+    return any(parse_intervals(m.group(3)) for m in _QUEUE_LINE.finditer(text))
+
+
 def unrecognized_lines(text: str) -> List[str]:
     """Рядки з часом, які не вдалося прив'язати до підчерги, — ознака нового формату посту."""
     matched = {m.group(0).strip() for m in _QUEUE_LINE.finditer(text) if parse_intervals(m.group(3))}
@@ -282,7 +290,8 @@ def parse_post(text: str, posted: Optional[date] = None) -> Optional[Schedule]:
             queues.setdefault(queue, []).extend(intervals)
     for line in unrecognized_lines(text):
         log.warning("Не розпізнано рядок графіка: %r", line)
-    if len(queues) < MIN_QUEUES:
+    # Підчерги, не названі в пості, — без відключень (у вечірніх оновленнях лишається 2–4 рядки).
+    if len(queues) < (MIN_HEADED_QUEUES if _SCHEDULE_HEADER.search(text) else MIN_QUEUES):
         return None
     for q in QUEUES:
         queues[q] = _merge(queues.get(q, []))

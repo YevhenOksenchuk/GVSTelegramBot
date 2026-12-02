@@ -83,3 +83,61 @@ def test_watcher_first_run_then_new_and_edited(tmp_path, monkeypatch):
         assert "🔄" in cap and "оновлено о" in cap and "09:30–11:00 · 17:00–19:00  ✏️" in cap
 
     asyncio.run(scenario())
+
+
+def test_short_evening_update_is_published_and_repaired_after_deploy(tmp_path, monkeypatch):
+    """Оновлення з 4 чергами: публікується одразу; пропущене старим кодом — допубліковується після оновлення бота."""
+    from datetime import datetime
+    from pathlib import Path
+
+    from bot import publisher
+    from bot.scraper import Post
+    from bot.storage import Storage
+    from tests.test_channel import FakeAlerts, FakeBot
+
+    base = Path(__file__).parent
+    morning = (base / "real_schedule_2dec.txt").read_text(encoding="utf-8")
+    update = (base / "real_update_2dec.txt").read_text(encoding="utf-8")
+    monkeypatch.setattr(publisher, "kyiv_now", lambda: datetime(2026, 12, 2, 21, 40, tzinfo=publisher.KYIV))
+    feed = []
+
+    async def fake_fetch(client, channel, before=None):
+        return list(feed)
+
+    monkeypatch.setattr(publisher, "fetch_posts", fake_fetch)
+    alerts = FakeAlerts()
+    monkeypatch.setattr(publisher, "ALERTS", alerts)
+    t1 = datetime(2026, 12, 1, 20, 28, tzinfo=publisher.KYIV)
+    t2 = datetime(2026, 12, 2, 21, 26, tzinfo=publisher.KYIV)
+
+    async def scenario():
+        storage = Storage(str(tmp_path / "t.db"))
+        await storage.open()
+        try:
+            await storage.add_chat(-100, "Канал", "channel", 1)
+            bot = FakeBot()
+            w = publisher.Watcher(bot, storage, "x", 60, owner_ids=frozenset({1}))
+            feed.append(Post(2101, morning, t1, "u2101"))
+            await w.check_once(None)  # перший запуск — лише запам'ятати
+            feed.append(Post(2104, update, t2, "u2104"))
+            await w.check_once(None)
+            assert len(bot.photos) == 1
+            cap = bot.photos[0][1]
+            assert "Оновлений графік ГПВ</b> — <b>2 грудня" in cap and "оновлено о 21:26" in cap
+            assert "<b>2.1</b>  21:00–24:00" in cap and "<b>3.1</b>  22:00–24:00  ✏️" in cap
+            assert "<b>1.1</b>  без відключень  ✏️" in cap  # 20:00–22:00 скасували
+            assert "<b>1.2</b>  без відключень\n" in cap    # і так нічого не лишалось — не зміна
+            assert alerts.sent == []
+
+            # Як було на сервері: старий код зберіг пост «не графіком» і нічого не надіслав
+            await storage.db.execute("UPDATE posts SET is_schedule=0 WHERE post_id=2104")
+            await storage.db.execute("DELETE FROM sent_messages")
+            await storage.db.commit()
+            bot.photos.clear()
+            assert await w.reparse_recent() == 1 and len(bot.photos) == 1
+            assert "оновлено о 21:26" in bot.photos[0][1]
+            assert await w.reparse_recent() == 0 and len(bot.photos) == 1
+        finally:
+            await storage.close()
+
+    asyncio.run(scenario())

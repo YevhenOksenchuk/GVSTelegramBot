@@ -135,3 +135,16 @@ def test_regional_schedule_is_not_the_oblast_schedule():
     text = (Path(__file__).parent / "real_regional_17nov.txt").read_text(encoding="utf-8")
     assert is_regional(text) and parse_post(text, date(2026, 11, 17)) is None
     assert not is_regional(SAMPLE) and parse_post(SAMPLE, date(2026, 10, 8)) is not None
+
+
+def test_evening_update_with_few_queues_is_a_schedule():
+    """2 грудня о 21:26: в оновленні лише 4 черги — решта до кінця доби без відключень."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent / "real_update_2dec.txt").read_text(encoding="utf-8")
+    s = parse_post(text, date(2026, 12, 2))
+    assert s and s.day == date(2026, 12, 2) and s.updated and len(s.queues) == 12
+    assert s.queues["2.1"] == [(1260, 1440)] and s.queues["3.1"] == [(1320, 1440)]
+    assert s.queues["1.1"] == [] and s.queues["6.2"] == []
+    # без заголовка обленерго кілька рядків з годинами — ще не графік
+    assert parse_post("Планові відключення:\n1.1 10:00 - 12:00\n2.1 12:00 - 14:00", date(2026, 12, 2)) is None
